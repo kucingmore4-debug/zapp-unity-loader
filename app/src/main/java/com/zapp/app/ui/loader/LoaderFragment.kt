@@ -140,20 +140,49 @@ class LoaderFragment : Fragment() {
             val array = JSONArray(file.readText())
             val pm = requireContext().packageManager
             val out = ArrayList<UnityGameDetector.Game>()
+            val seen = HashSet<String>()
             for (i in 0 until array.length()) {
                 val o = array.getJSONObject(i)
                 val pkg = o.getString("packageName")
+                if (!seen.add(pkg)) continue // dedupe by package
+                // Validate the cache entry against the installed
+                // package: version, update time and APK path must
+                // still match, or the entry is stale/mixed and the
+                // background rescan will replace it.
+                val info = try {
+                    pm.getPackageInfo(pkg, 0)
+                } catch (e: Exception) {
+                    continue // uninstalled since the cache was written
+                }
+                val sourceDir = info.applicationInfo?.sourceDir
+                val cachedSource = o.optString("sourceDir")
+                val code = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    info.getLongVersionCode()
+                } else {
+                    info.versionCode.toLong()
+                }
+                if (code != o.optLong("versionCode") ||
+                    (o.optLong("lastUpdateTime") != 0L &&
+                        info.lastUpdateTime != o.optLong("lastUpdateTime")) ||
+                    sourceDir == null || !java.io.File(sourceDir).isFile ||
+                    !UnityGameDetector.pathBelongsToPackage(sourceDir, pkg) ||
+                    (cachedSource.isNotEmpty() && cachedSource != sourceDir)
+                ) {
+                    Log.w(TAG, "dropping stale cache entry for $pkg")
+                    continue
+                }
                 val icon = try {
                     pm.getApplicationIcon(pkg)
                 } catch (e: Exception) {
-                    continue // uninstalled since the cache was written
+                    continue
                 }
                 out.add(
                     UnityGameDetector.Game(
                         pkg, o.optString("label", pkg), o.optString("versionName"),
                         o.optLong("versionCode"), icon, o.optInt("orientation"),
                         o.optBoolean("supported", true), o.optString("unsupportedReason"),
-                        emptyList(), o.optString("evidence")
+                        emptyList(), o.optString("evidence"),
+                        info.lastUpdateTime, sourceDir
                     )
                 )
             }
@@ -178,6 +207,8 @@ class LoaderFragment : Fragment() {
                         .put("supported", g.supported)
                         .put("unsupportedReason", g.unsupportedReason)
                         .put("evidence", g.evidence)
+                        .put("lastUpdateTime", g.lastUpdateTime)
+                        .put("sourceDir", g.sourceDir)
                 )
             }
             cacheFile().writeText(array.toString())

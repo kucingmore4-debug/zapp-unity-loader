@@ -37,11 +37,13 @@ public final class UnityGameDetector {
         public final String unsupportedReason;
         public final List<String> missingPermissions;
         public final String evidence;
+        public final long lastUpdateTime;
+        public final String sourceDir;
 
         public Game(String packageName, String label, String versionName, long versionCode,
              Drawable icon, int orientation, boolean supported,
              String unsupportedReason, List<String> missingPermissions,
-             String evidence) {
+             String evidence, long lastUpdateTime, String sourceDir) {
             this.packageName = packageName;
             this.label = label;
             this.versionName = versionName;
@@ -50,8 +52,13 @@ public final class UnityGameDetector {
             this.orientation = orientation;
             this.supported = supported;
             this.unsupportedReason = unsupportedReason;
-            this.missingPermissions = missingPermissions;
+            // Defensive copy: callers must never share a mutable list
+            // across packages.
+            this.missingPermissions = java.util.Collections.unmodifiableList(
+                    new ArrayList<>(missingPermissions));
             this.evidence = evidence;
+            this.lastUpdateTime = lastUpdateTime;
+            this.sourceDir = sourceDir;
         }
     }
 
@@ -80,12 +87,28 @@ public final class UnityGameDetector {
         }
     }
 
+    // PackageManager metadata queries are serialized. On the test
+    // device, concurrent getPackageInfo/getApplicationIcon calls from
+    // the scan pool returned cross-package data (one game's splits,
+    // permissions and native libraries under another game's package
+    // name, logged 2026-12-05). Zip evidence scanning stays parallel;
+    // only the PackageManager section is locked.
+    private static final Object PM_LOCK = new Object();
+
     private UnityGameDetector() {}
+
+    // True when an install path's directory segment belongs to pkg,
+    // e.g. /data/app/~~x==/<pkg>-<suffix>==/base.apk.
+    public static boolean pathBelongsToPackage(String path, String pkg) {
+        return path != null && pkg != null
+                && path.contains("/" + pkg + "-");
+    }
 
     public static List<Game> detect(Context context) {
         PackageManager pm = context.getPackageManager();
         Set<String> loaderPermissions = requestedPermissions(pm, context.getPackageName());
         List<Game> games = java.util.Collections.synchronizedList(new ArrayList<>());
+        Set<String> seenPackages = java.util.Collections.synchronizedSet(new HashSet<>());
         List<ApplicationInfo> apps;
         try {
             apps = pm.getInstalledApplications(PackageManager.GET_META_DATA);
@@ -103,7 +126,7 @@ public final class UnityGameDetector {
             boolean updatedSystem =
                     (app.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
             if (system && !updatedSystem) continue;
-            pool.execute(() -> inspectApp(context, pm, loaderPermissions, app, games));
+            pool.execute(() -> inspectApp(pm, loaderPermissions, app, games, seenPackages));
         }
         pool.shutdown();
         try {
@@ -117,47 +140,80 @@ public final class UnityGameDetector {
         return games;
     }
 
-    private static void inspectApp(Context context, PackageManager pm,
+    private static void inspectApp(PackageManager pm,
                                    Set<String> loaderPermissions,
-                                   ApplicationInfo app, List<Game> games) {
+                                   ApplicationInfo app, List<Game> games,
+                                   Set<String> seenPackages) {
+        // Snapshot identity first: never trust a mutable framework
+        // object to keep pointing at the same package.
+        String pkg = app.packageName;
+        if (pkg == null || !seenPackages.add(pkg)) return;
         try {
             Evidence evidence = inspect(pm, app);
             if (!evidence.isUnity()) return;
-            PackageInfo info = pm.getPackageInfo(app.packageName,
-                    PackageManager.GET_ACTIVITIES
-                            | PackageManager.GET_PERMISSIONS
-                            | PackageManager.GET_META_DATA);
-            boolean arm64 = evidence.arm64Unity
-                    || "arm64-v8a".equals(primaryCpuAbi(app));
-            String reason = arm64 ? "" : "no arm64-v8a Unity library";
-            List<String> missing = new ArrayList<>();
-            if (info.requestedPermissions != null) {
-                for (String permission : info.requestedPermissions) {
-                    if (!loaderPermissions.contains(permission)) {
-                        missing.add(permission);
+            Game game;
+            synchronized (PM_LOCK) {
+                PackageInfo info = pm.getPackageInfo(pkg,
+                        PackageManager.GET_ACTIVITIES
+                                | PackageManager.GET_PERMISSIONS
+                                | PackageManager.GET_META_DATA);
+                // Identity validation: every field must agree on the
+                // package, and the base APK's own manifest must too.
+                // A mismatch means mixed cross-package data; skip the
+                // entry instead of listing/hosting the wrong game.
+                if (!pkg.equals(info.packageName)
+                        || info.applicationInfo == null
+                        || !pkg.equals(info.applicationInfo.packageName)) {
+                    Log.w(TAG, "skip " + pkg + ": PackageInfo identity mismatch info="
+                            + info.packageName);
+                    return;
+                }
+                String sourceDir = info.applicationInfo.sourceDir;
+                if (!pathBelongsToPackage(sourceDir, pkg)) {
+                    Log.w(TAG, "skip " + pkg + ": sourceDir belongs to another package: "
+                            + sourceDir);
+                    return;
+                }
+                PackageInfo archive = pm.getPackageArchiveInfo(sourceDir, 0);
+                if (archive == null || !pkg.equals(archive.packageName)) {
+                    Log.w(TAG, "skip " + pkg + ": APK manifest package mismatch archive="
+                            + (archive != null ? archive.packageName : null)
+                            + " sourceDir=" + sourceDir);
+                    return;
+                }
+                boolean arm64 = evidence.arm64Unity
+                        || "arm64-v8a".equals(primaryCpuAbi(app));
+                String reason = arm64 ? "" : "no arm64-v8a Unity library";
+                List<String> missing = new ArrayList<>();
+                if (info.requestedPermissions != null) {
+                    for (String permission : info.requestedPermissions) {
+                        if (!loaderPermissions.contains(permission)) {
+                            missing.add(permission);
+                        }
                     }
                 }
+                CharSequence label = pm.getApplicationLabel(info.applicationInfo);
+                Drawable icon = null;
+                try {
+                    icon = pm.getApplicationIcon(pkg);
+                } catch (Throwable ignored) {
+                }
+                long code = android.os.Build.VERSION.SDK_INT >= 28
+                        ? info.getLongVersionCode() : info.versionCode;
+                game = new Game(pkg,
+                        label != null ? label.toString() : pkg,
+                        info.versionName != null ? info.versionName : "",
+                        code, icon, orientation(pm, info), arm64, reason,
+                        missing, evidence.describe(), info.lastUpdateTime,
+                        sourceDir);
             }
-            CharSequence label = pm.getApplicationLabel(app);
-            Drawable icon = null;
-            try {
-                icon = pm.getApplicationIcon(app);
-            } catch (Throwable ignored) {
-            }
-            long code = android.os.Build.VERSION.SDK_INT >= 28
-                    ? info.getLongVersionCode() : info.versionCode;
-            Game game = new Game(app.packageName,
-                    label != null ? label.toString() : app.packageName,
-                    info.versionName != null ? info.versionName : "",
-                    code, icon, orientation(pm, info), arm64, reason,
-                    missing, evidence.describe());
             games.add(game);
             Log.i(TAG, "detected " + game.packageName + " " + game.versionName
                     + " supported=" + game.supported
                     + " evidence=" + game.evidence
-                    + " missingPermissions=" + missing);
+                    + " missingPermissions=" + game.missingPermissions);
         } catch (Throwable e) {
-            Log.w(TAG, "skip " + app.packageName + ": " + e);
+            Log.w(TAG, "skip " + pkg + ": " + e);
         }
     }
 

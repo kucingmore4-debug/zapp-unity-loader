@@ -93,3 +93,17 @@ audit, not a verified fix. Changes:
   throughout hosting.
 
 Competitive online / anti-cheat games remain out of scope.
+
+## Detector/hosting data mixup (2026-12-05)
+
+Device log showed cross-package data: one game listed twice (second
+entry with another game's permissions) and the selected game hosted
+with another game's APK, splits and native libraries. PackageManager
+metadata queries from the parallel scan pool are now serialized, every
+detector/cache/launch identity signal is validated (PackageInfo and
+ApplicationInfo package, install-path segment, and the package in each
+APK's own manifest via getPackageArchiveInfo), results are deduped by
+package, cache entries are validated against versionCode,
+lastUpdateTime and sourceDir, and launch aborts with a clear error
+instead of hosting the wrong game when identity still mismatches after
+one re-query.

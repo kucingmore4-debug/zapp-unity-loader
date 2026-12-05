@@ -123,12 +123,30 @@ public class LoaderHostActivity extends Activity {
 
         PackageManager pm = getPackageManager();
         Log.i(TAG, "stage=initialize start game=" + gamePackage);
-        PackageInfo info = pm.getPackageInfo(gamePackage,
-                PackageManager.GET_SHARED_LIBRARY_FILES
-                        | PackageManager.GET_ACTIVITIES
-                        | PackageManager.GET_PERMISSIONS
-                        | PackageManager.GET_PROVIDERS
-                        | PackageManager.GET_META_DATA);
+        PackageInfo info = queryGameInfo(pm, gamePackage);
+        // Pre-launch identity check: cross-package data was observed
+        // on device (another game's APK/splits/native libs returned
+        // under the selected package). Re-query once on mismatch,
+        // then abort instead of hosting the wrong game.
+        String identityError = identityError(pm, gamePackage, info);
+        if (identityError != null) {
+            Log.w(TAG, "stage=identity-check mismatch, re-querying: "
+                    + identityError);
+            info = queryGameInfo(pm, gamePackage);
+            identityError = identityError(pm, gamePackage, info);
+        }
+        if (identityError != null) {
+            throw new IOException("Game data mismatch for " + gamePackage
+                    + ": " + identityError
+                    + ". Refusing to host the wrong game; reopen the"
+                    + " Loader list and try again.");
+        }
+        Log.i(TAG, "stage=identity-check ok game=" + gamePackage
+                + " sourceDir=" + info.applicationInfo.sourceDir
+                + " splits=" + java.util.Arrays.toString(
+                        info.applicationInfo.splitSourceDirs)
+                + " nativeLibraryDir="
+                + info.applicationInfo.nativeLibraryDir);
         LoaderApplication.gamePackage = info.packageName;
         CharSequence label = pm.getApplicationLabel(info.applicationInfo);
         LoaderApplication.gameLabel = label != null ? label.toString() : info.packageName;
@@ -196,6 +214,56 @@ public class LoaderHostActivity extends Activity {
         GameRuntime.markInitialized(info.packageName);
         Log.i(TAG, "stage=initialize done game=" + info.packageName);
         return modLoader.getLoadFailures();
+    }
+
+
+    private PackageInfo queryGameInfo(PackageManager pm, String gamePackage)
+            throws PackageManager.NameNotFoundException {
+        return pm.getPackageInfo(gamePackage,
+                PackageManager.GET_SHARED_LIBRARY_FILES
+                        | PackageManager.GET_ACTIVITIES
+                        | PackageManager.GET_PERMISSIONS
+                        | PackageManager.GET_PROVIDERS
+                        | PackageManager.GET_META_DATA);
+    }
+
+    // Null when every identity signal agrees on gamePackage: the
+    // PackageInfo fields, the install-path segments, and the package
+    // declared in each APK's own manifest (base + splits).
+    private String identityError(PackageManager pm, String gamePackage,
+                                 PackageInfo info) {
+        if (info == null || !gamePackage.equals(info.packageName)) {
+            return "PackageInfo package is "
+                    + (info != null ? info.packageName : null);
+        }
+        ApplicationInfo app = info.applicationInfo;
+        if (app == null || !gamePackage.equals(app.packageName)) {
+            return "ApplicationInfo package is "
+                    + (app != null ? app.packageName : null);
+        }
+        java.util.List<String> apks = new java.util.ArrayList<>();
+        apks.add(app.sourceDir);
+        if (app.splitSourceDirs != null) {
+            apks.addAll(java.util.Arrays.asList(app.splitSourceDirs));
+        }
+        for (String apk : apks) {
+            if (!UnityGameDetector.pathBelongsToPackage(apk, gamePackage)) {
+                return "APK path belongs to another package: " + apk;
+            }
+            PackageInfo archive = pm.getPackageArchiveInfo(apk, 0);
+            if (archive == null || !gamePackage.equals(archive.packageName)) {
+                return "APK manifest package is "
+                        + (archive != null ? archive.packageName : null)
+                        + " for " + apk;
+            }
+        }
+        if (app.nativeLibraryDir != null
+                && !UnityGameDetector.pathBelongsToPackage(
+                        app.nativeLibraryDir, gamePackage)) {
+            return "nativeLibraryDir belongs to another package: "
+                    + app.nativeLibraryDir;
+        }
+        return null;
     }
 
     // Asset-pack splits are named after the pack (UnityDataAssetPack,
