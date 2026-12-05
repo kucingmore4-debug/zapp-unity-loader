@@ -29,8 +29,8 @@ public class LoaderApplication extends Application {
 
     // Same override as in UnityPlayerActivity: native Unity may call
     // getPackageCodePath() on the application context instead of the
-    // activity. Falls back to the loader APK until MainActivity sets
-    // gameApkPath.
+    // activity. Falls back to the loader APK until LoaderHostActivity
+    // sets gameApkPath.
     @Override
     public String getPackageCodePath() {
         String path = gameApkPath != null ? gameApkPath : super.getPackageCodePath();

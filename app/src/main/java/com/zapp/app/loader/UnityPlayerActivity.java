@@ -70,7 +70,7 @@ public class UnityPlayerActivity extends Activity {
             return;
         }
         try {
-            MainActivity.lateInitUserLibs();
+            LoaderHostActivity.lateInitUserLibs();
         } catch (Throwable ignored) {
         }
     }
