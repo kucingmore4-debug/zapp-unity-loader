@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_loader">Loader</string>
+    <string name="loader_title">Loader</string>
+    <string name="loader_subtitle">Installed Unity games</string>
+    <string name="loader_scanning">Scanning installed Unity games…</string>
+    <string name="loader_no_games">No Unity games detected. Install an original Unity game first.</string>
+    <string name="loader_library">Library</string>
+    <string name="loader_import_library">Import Library</string>
+    <string name="loader_no_library">No library</string>
+    <string name="loader_import_not_so">The selected file is not a .so library</string>
+    <string name="loader_import_done">Library %1$s imported</string>
+    <string name="loader_import_failed">Import failed: %1$s</string>
+    <string name="loader_unsupported">Unsupported: %1$s</string>
+    <string name="game_not_installed">Selected game is not installed: %1$s</string>
+    <string name="mods_failed_title">Some libraries failed to load</string>
+    <string name="loader_failed_title">Loader failed</string>
+</resources>

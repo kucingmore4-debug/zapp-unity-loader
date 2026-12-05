@@ -1,0 +1,1 @@
+{"author":"Example","dependencies":[],"description":"Example mod: shows an ImGui window only. Not a cheat.","displayName":"Hello Mod","displaysUI":true,"majorVersion":1,"minorVersion":0,"name":"libhellomod.so","patchVersion":0,"selfManagedUI":false}

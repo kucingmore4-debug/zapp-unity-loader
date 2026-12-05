@@ -1,0 +1,121 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// androidx.activity pulls kotlin-stdlib 1.8.22, which already contains
+// the jdk7/jdk8 classes; older transitive jdk7/jdk8 artifacts duplicate
+// them and fail checkDuplicateClasses.
+configurations.all {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+
+android {
+    namespace 'com.zapp.app'
+    compileSdk 35
+    ndkVersion = '27.0.12077973'
+
+    defaultConfig {
+        applicationId "com.zapp.app"
+        // Loader hosting needs API 26+; ZApp originally allowed 24.
+        minSdk 26
+        // Hosted Unity behavior is proven at targetSdk 34.
+        targetSdk 34
+        versionCode 29
+        versionName "1.4.0"
+
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags '-std=c++17'
+                abiFilters "arm64-v8a"
+                targets 'loader'
+                arguments "-DANDROID_ARM_NEON=TRUE", '-DANDROID_STL=c++_shared'
+            }
+        }
+    }
+
+    // Release signing: CI passes the keystore via environment secrets;
+    // local builds may use a git-ignored keystore.properties instead.
+    // The keystore and passwords are never committed.
+    def envKeystore = System.getenv("RELEASE_KEYSTORE_FILE")
+    def keystoreProps = new Properties()
+    def keystoreFile = rootProject.file("keystore.properties")
+    if (keystoreFile.exists()) {
+        keystoreProps.load(new FileInputStream(keystoreFile))
+    }
+    signingConfigs {
+        release {
+            if (envKeystore) {
+                storeFile file(envKeystore)
+                storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+                storeType "PKCS12"
+            } else if (keystoreFile.exists()) {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // No minification: the loader reflects into game classes and
+            // JNI names must stay stable.
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (envKeystore || keystoreFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug { minifyEnabled false }
+    }
+
+    packaging {
+        jniLibs {
+            // Native libraries must be extracted so System.loadLibrary
+            // can map them (dumper libTools.so and loader libraries).
+            useLegacyPackaging = true
+            pickFirsts += 'lib/arm64-v8a/libshadowhook.so'
+        }
+    }
+
+    buildFeatures {
+        viewBinding true
+        prefab true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    implementation 'androidx.fragment:fragment-ktx:1.8.3'
+    // Loader native hooking.
+    implementation 'com.bytedance.android:shadowhook:2.0.0'
+    // Play Core asset delivery classes the Unity wrapper resolves.
+    implementation 'com.google.android.play:asset-delivery:2.1.0'
+    // ActivityResultLauncher referenced by AssetPackManager signatures.
+    implementation 'androidx.activity:activity:1.9.3'
+}

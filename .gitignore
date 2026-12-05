@@ -1,0 +1,24 @@
+*.iml
+.gradle/
+local.properties
+/build/
+/app/build/
+.idea/
+# Signing material must never be committed.
+*.keystore
+*.jks
+*.p12
+*.pem
+keystore.properties
+keystore/
+signing-secrets.txt
+# Build artifacts and native outputs.
+.ci-artifact/
+*.apk
+*.aab
+app/src/main/jniLibs/**/*.so
+docs/example-mod/build/
+il2cpp/target/
+target/
+# Game files must never be committed.
+*.obb
