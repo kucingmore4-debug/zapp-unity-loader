@@ -28,9 +28,12 @@ Drawer sections:
   cached locally so the list renders instantly, then rescanned in the
   background in parallel with a cheap native-library pre-filter.
 - Hosting mechanisms proven on device with Subway Surfers: Play Core
-  asset-pack proxy (any pack name, install-time location, delayed
-  completion), `getPackageCodePath()` returning the game APK, child-first
-  GMS/Firebase class loading with parent-first Play Core/Tasks, mod
+  asset-pack proxy for games with asset-pack splits (any pack name,
+  install-time location, delayed completion), `getPackageCodePath()`
+  returning the game APK, the game's Application subclass and
+  ContentProviders instantiated before UnityPlayer, child-first game
+  class loading with parent-first framework/Play Core asset
+  packs/GMS Tasks, mod
   symbol resolution via `RTLD_GLOBAL` promotion + `DT_NEEDED`.
 - Mod contract (Canvas-style): a mod `.so` embeds `.config` JSON
   metadata, exports `Start()` returning a `Draw(bool*)` function, and

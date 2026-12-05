@@ -21,6 +21,10 @@ public class LoaderApplication extends Application {
     public static String gameLibPath;
     public static String gameApkPath;
     public static ClassLoader gameClassLoader;
+    // Game Application instance + its context, created by
+    // GameEnvironment before UnityPlayer. Null until hosting starts.
+    public static Application gameApplication;
+    public static Context gameContext;
     public static int gameOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
 
     // Do not override getPackageName() here: framework startup uses it

@@ -29,7 +29,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
-import com.zapp.app.R;
 
 import java.io.File;
 import java.lang.reflect.Constructor;
@@ -55,12 +54,15 @@ public class UnityPlayerActivity extends Activity {
         }
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFormat(PixelFormat.RGBX_8888);
+        Log.i(TAG, "stage=player-activity onCreate game="
+                + LoaderApplication.gamePackage);
         try {
             createUnityPlayer();
+            Log.i(TAG, "stage=player-activity UnityPlayer created");
         } catch (Throwable e) {
             Log.e(TAG, "Failed to create UnityPlayer", e);
             new AlertDialog.Builder(this)
-                    .setTitle(R.string.loader_failed_title)
+                    .setTitle("Loader failed")
                     .setMessage("Game: " + LoaderApplication.gamePackage
                             + "\nStage: create UnityPlayer\n"
                             + android.util.Log.getStackTraceString(e))
@@ -86,9 +88,8 @@ public class UnityPlayerActivity extends Activity {
             loader = LoaderApplication.newGameClassLoader(this, gameInfo, libPath);
             LoaderApplication.gameClassLoader = loader;
         }
-        Class<?> playerClass = loader.loadClass("com.unity3d.player.UnityPlayer");
-        Constructor<?> ctor = playerClass.getConstructor(Context.class);
-        unityPlayer = ctor.newInstance(this);
+        unityPlayer = createPlayerInstance(loader);
+        Log.i(TAG, "stage=player-instance " + unityPlayer.getClass().getName());
         unityPlayerView = (View) unityPlayer;
         unityPlayerView.requestFocus();
 
@@ -129,6 +130,43 @@ public class UnityPlayerActivity extends Activity {
         root.addView(textInput, new FrameLayout.LayoutParams(1, 1));
         setContentView(root);
         ImGUI.setClipboardService((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE));
+    }
+
+    // Unity up to 2022: UnityPlayer(Context). Unity 2023.2+/6 may
+    // only ship UnityPlayerForActivityOrService(Context, lifecycle).
+    private Object createPlayerInstance(ClassLoader loader) throws Exception {
+        try {
+            Class<?> playerClass = loader.loadClass("com.unity3d.player.UnityPlayer");
+            Constructor<?> ctor = playerClass.getConstructor(Context.class);
+            return ctor.newInstance(this);
+        } catch (ClassNotFoundException e) {
+            Log.w(TAG, "UnityPlayer class absent, trying "
+                    + "UnityPlayerForActivityOrService");
+        }
+        Class<?> playerClass = loader.loadClass(
+                "com.unity3d.player.UnityPlayerForActivityOrService");
+        Class<?> lifecycleClass = loader.loadClass(
+                "com.unity3d.player.IUnityPlayerLifecycleEvents");
+        Object lifecycle = java.lang.reflect.Proxy.newProxyInstance(
+                loader, new Class<?>[]{lifecycleClass},
+                (proxy, method, args) -> {
+                    Log.i(TAG, "unity lifecycle event " + method.getName());
+                    return null;
+                });
+        Constructor<?> ctor = playerClass.getConstructor(Context.class, lifecycleClass);
+        return ctor.newInstance(this, lifecycle);
+    }
+
+    @Override
+    public Context getApplicationContext() {
+        android.app.Application gameApp = LoaderApplication.gameApplication;
+        return gameApp != null ? gameApp : super.getApplicationContext();
+    }
+
+    @Override
+    public ClassLoader getClassLoader() {
+        ClassLoader game = LoaderApplication.gameClassLoader;
+        return game != null ? game : super.getClassLoader();
     }
 
     @Override
@@ -363,16 +401,27 @@ public class UnityPlayerActivity extends Activity {
         return super.onKeyUp(keyCode, event);
     }
 
+    // Player lifecycle method names differ across Unity versions;
+    // call the first variant that exists.
+    private void callPlayerFirstOf(String... names) {
+        for (String name : names) {
+            if (playerMethod(name) != null) {
+                callPlayer(name);
+                return;
+            }
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
-        callPlayer("pause");
+        callPlayerFirstOf("pause", "onPause");
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        callPlayer("resume");
+        callPlayerFirstOf("resume", "onResume");
         callPlayer("checkResumePlayer");
     }
 
@@ -390,7 +439,10 @@ public class UnityPlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        callPlayer("destroy");
+        Log.i(TAG, "stage=player-activity onDestroy game="
+                + LoaderApplication.gamePackage);
+        callPlayerFirstOf("destroy", "onDestroy");
+        GameEnvironment.restoreFrameworkApplication();
         super.onDestroy();
     }
 

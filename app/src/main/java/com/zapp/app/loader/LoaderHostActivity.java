@@ -33,8 +33,41 @@ public class LoaderHostActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (!GameRuntime.isCurrentLaunch(getIntent())) {
+        prefs = getSharedPreferences("loader_configs", Context.MODE_PRIVATE);
+        boolean pendingAutoLaunch = prefs.getBoolean("pending_auto_launch", false);
+        if (pendingAutoLaunch) {
+            prefs.edit().remove("pending_auto_launch").apply();
+        }
+        if (!GameRuntime.isCurrentLaunch(getIntent()) && !pendingAutoLaunch) {
             GameRuntime.returnToManager(this);
+            return;
+        }
+        // Unity native code initializes once per process. Hosting a
+        // second, different game in the same process crashes inside
+        // libunity, so restart the process and auto-launch the newly
+        // selected game there.
+        String selected = prefs.getString("selected_game_package",
+                prefs.getString("subway_package_name", "com.kiloo.subwaysurf"));
+        String initialized = GameRuntime.initializedPackage();
+        if (initialized != null && !initialized.equals(selected)) {
+            Log.i(TAG, "stage=process-restart switching game " + initialized
+                    + " -> " + selected);
+            prefs.edit().putBoolean("pending_auto_launch", true).apply();
+            Intent restart = new Intent(this, LoaderHostActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            android.app.PendingIntent pending = android.app.PendingIntent.getActivity(
+                    this, 0, restart,
+                    android.app.PendingIntent.FLAG_CANCEL_CURRENT
+                            | android.app.PendingIntent.FLAG_IMMUTABLE);
+            android.app.AlarmManager alarms = (android.app.AlarmManager)
+                    getSystemService(Context.ALARM_SERVICE);
+            if (alarms != null) {
+                alarms.set(android.app.AlarmManager.RTC,
+                        System.currentTimeMillis() + 150, pending);
+            }
+            finish();
+            Runtime.getRuntime().exit(0);
             return;
         }
         try {
@@ -89,10 +122,13 @@ public class LoaderHostActivity extends Activity {
         LoaderApplication.gamePackage = gamePackage;
 
         PackageManager pm = getPackageManager();
+        Log.i(TAG, "stage=initialize start game=" + gamePackage);
         PackageInfo info = pm.getPackageInfo(gamePackage,
                 PackageManager.GET_SHARED_LIBRARY_FILES
                         | PackageManager.GET_ACTIVITIES
-                        | PackageManager.GET_PERMISSIONS);
+                        | PackageManager.GET_PERMISSIONS
+                        | PackageManager.GET_PROVIDERS
+                        | PackageManager.GET_META_DATA);
         LoaderApplication.gamePackage = info.packageName;
         CharSequence label = pm.getApplicationLabel(info.applicationInfo);
         LoaderApplication.gameLabel = label != null ? label.toString() : info.packageName;
@@ -108,7 +144,17 @@ public class LoaderHostActivity extends Activity {
         logStorageDiagnostics();
         // Fix 5: seed Play Core's singleton with a proxy that resolves the
         // Unity packs to the game base APK, before UnityPlayer is created.
-        AssetPackProxy.install(info.applicationInfo.sourceDir);
+        // Only for games with asset-pack evidence: a non-config split
+        // (Subway's gpdeku pack). Games without Play Asset Delivery
+        // splits keep the real Play Core, whose quick error lets Unity
+        // fall back to APK assets; the proxy's delayed completion can
+        // stall or break those games instead.
+        if (hasAssetPackEvidence(info.applicationInfo)) {
+            Log.i(TAG, "stage=asset-pack-proxy install (asset-pack split present)");
+            AssetPackProxy.install(info.applicationInfo.sourceDir);
+        } else {
+            Log.i(TAG, "stage=asset-pack-proxy skipped (no asset-pack split)");
+        }
         // Fix 4 probes (split/zip/guid/parcel checks). The dead PlayCore
         // prime that threw SecurityException is gone.
         AssetPackProbe.probe(this, info);
@@ -125,9 +171,15 @@ public class LoaderHostActivity extends Activity {
             throw new IOException("Failed to create config directory");
         }
 
+        Log.i(TAG, "stage=classloader start");
         initGameClassLoader(info.applicationInfo, elfLibPath);
+        Log.i(TAG, "stage=classloader done");
 
+        GameEnvironment.install(this, info, LoaderApplication.gameClassLoader);
+
+        Log.i(TAG, "stage=native-loader loadLibrary");
         System.loadLibrary("loader");
+        Log.i(TAG, "stage=native-loader loaded, settle start");
 
         settle(
                 info.versionCode,
@@ -137,10 +189,28 @@ public class LoaderHostActivity extends Activity {
                 prefs.getBoolean("hide_loader_menu", false)
         );
 
+        Log.i(TAG, "stage=settle done, mods start");
         ElfRefcountLoader modLoader = new ElfRefcountLoader(elfLibPath, modsDir);
         modLoader.load();
         completeModInitialization();
+        GameRuntime.markInitialized(info.packageName);
+        Log.i(TAG, "stage=initialize done game=" + info.packageName);
         return modLoader.getLoadFailures();
+    }
+
+    // Asset-pack splits are named after the pack (UnityDataAssetPack,
+    // StreamingAssetsAssetPack, Subway's gpdeku); config splits are
+    // density/ABI/language and do not count.
+    private boolean hasAssetPackEvidence(ApplicationInfo appInfo) {
+        if (appInfo.splitNames != null) {
+            for (String split : appInfo.splitNames) {
+                if (split != null && !split.startsWith("config.")) {
+                    Log.i(TAG, "asset-pack evidence split=" + split);
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private int detectOrientation(PackageManager pm, PackageInfo info) {

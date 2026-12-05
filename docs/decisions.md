@@ -57,3 +57,39 @@ project were translated; a grep sweep verifies this.
 The Rust workspace declares MIT in `Cargo.toml` with no standalone
 LICENSE file in the source provided. The Kotlin side arrived with no
 license statement; none is invented here. See README "License notes".
+
+## Universal hosting hardening (2026-12-05)
+
+Device test: every detected Unity game except Subway Surfers
+crashed. No crash log from an offline game was available, so this
+round is robustness hardening against generic causes found by code
+audit, not a verified fix. Changes:
+
+- The game's Application subclass and ContentProviders are now
+  instantiated before UnityPlayer (providers in initOrder, then
+  Application.onCreate), with a game context (game package,
+  resources, assets, class loader; loader-owned data dirs). The
+  framework application references are swapped to the game
+  Application during hosting and restored on exit. Each stage is
+  guarded and logged (`stage=...` lines) so the next device log
+  pinpoints where a game dies. Subway tolerated the missing
+  Application/providers; SDK-heavy smaller games initialize there.
+- Game class loading is child-first for game code. ZApp bundles
+  AndroidX/Material/Kotlin, and parent-first loading shadowed game
+  copies with loader versions. Parent-first remains for framework
+  packages, Play Core asset packs (proxy identity), GMS Tasks
+  (proxy returns loader Task objects), and the loader package.
+- The asset-pack proxy is installed only when the game has a
+  non-config split (asset-pack evidence, e.g. Subway's gpdeku).
+  Games without Play Asset Delivery splits keep real Play Core,
+  whose quick error lets Unity fall back to APK assets.
+- The manifest declares a wider common game permission set
+  (declaring a dangerous permission only lets the hosted game
+  request it at runtime) plus cleartext traffic and large heap.
+- Switching to a different game in one process restarts the
+  process first: Unity native code initializes once per process.
+- UnityPlayerForActivityOrService fallback for newer Unity
+  versions, lifecycle method name variants, and stage logging
+  throughout hosting.
+
+Competitive online / anti-cheat games remain out of scope.

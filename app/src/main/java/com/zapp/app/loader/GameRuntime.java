@@ -10,6 +10,7 @@ public final class GameRuntime {
     private static final String LAUNCH_SESSION = "zapp.loader.launch_session";
     private static final String SESSION = UUID.randomUUID().toString();
     private static final Initialization INITIALIZATION = new Initialization();
+    private static volatile String initializedPackage;
 
     private GameRuntime() {}
 
@@ -28,6 +29,14 @@ public final class GameRuntime {
 
     public static boolean isReady() {
         return INITIALIZATION.isReady() && LoaderApplication.gameRes != null;
+    }
+
+    public static String initializedPackage() {
+        return initializedPackage;
+    }
+
+    public static void markInitialized(String gamePackage) {
+        initializedPackage = gamePackage;
     }
 
     public static void returnToManager(Activity activity) {

@@ -4,10 +4,19 @@ import android.util.Log;
 
 import dalvik.system.DexClassLoader;
 
-// Child-first only where loader/game copies would otherwise mix versions.
-// Play Core stays parent-first: AssetPackProxy owns that singleton. GMS
-// Tasks also stays parent-first: the proxy returns loader Task objects to
-// the game wrapper, so both sides must share one Task class.
+// Child-first for game code: ZApp bundles AndroidX, Material, Kotlin
+// stdlib and more, and parent-first loading shadowed the game's own
+// copies with loader versions, which crashes games built against
+// different versions (NoSuchMethodError / NoSuchFieldError inside
+// SDKs). Game classes therefore resolve from the game dex first.
+//
+// Parent-first exceptions, where class identity must be shared with
+// the loader or the framework:
+// - framework/boot packages (java.*, android.*, ...)
+// - Play Core asset packs: AssetPackProxy owns that singleton and
+//   its interface identity must match the game wrapper's
+// - GMS Tasks: the proxy returns loader Task objects to the game
+// - the loader's own package
 final class GameClassLoader extends DexClassLoader {
     private static final String TAG = "GameClassLoader";
     private static final String[] SENTINELS = {
@@ -17,6 +26,10 @@ final class GameClassLoader extends DexClassLoader {
             "com.google.firebase.FirebaseApp",
             "com.google.android.play.core.assetpacks.AssetPackManager",
             "com.google.android.play.core.assetpacks.d",
+            "androidx.startup.InitializationProvider",
+            "androidx.core.content.FileProvider",
+            "kotlin.Unit",
+            "com.applovin.sdk.AppLovinSdk",
     };
 
     GameClassLoader(String dexPath, String optimizedDirectory,
@@ -46,12 +59,19 @@ final class GameClassLoader extends DexClassLoader {
         }
     }
 
+    private static final String[] PARENT_FIRST = {
+            "java.", "javax.", "android.", "dalvik.", "sun.", "jdk.",
+            "org.json.", "org.w3c.", "org.xml.",
+            "com.google.android.play.core.assetpacks.",
+            "com.google.android.gms.tasks.",
+            "com.zapp.app.",
+    };
+
     private static boolean childFirst(String name) {
-        if (name.startsWith("com.google.android.gms.tasks.")) {
-            return false;
+        for (String prefix : PARENT_FIRST) {
+            if (name.startsWith(prefix)) return false;
         }
-        return name.startsWith("com.google.android.gms.")
-                || name.startsWith("com.google.firebase.");
+        return true;
     }
 
     void logSentinels() {

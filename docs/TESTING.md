@@ -19,7 +19,10 @@
    proven case: it should reach the main menu with the ImGui overlay,
    and Hello Mod should appear when selected as the library.
 4. Other Unity games are best-effort. If one fails, capture the full
-   log; loader errors name the game package and failing stage.
+   log; `stage=` log lines name the hosting stage that died last
+   (game-environment, game-provider, game-application, classloader,
+   asset-pack-proxy, player-activity, ...). Switching games restarts
+   the app process first, by design.
 5. Do not test competitive online / anti-cheat games in the loader.
 
 ## Regression checks
